@@ -19,6 +19,8 @@ INTERVAL = 2  # 再描画の間隔(秒)。全画面転送は1回あたり数百�
 PORTRAIT = True  # 縦向き (170x320)
 PAGE_SECONDS = 8  # 1ページを表示する秒数
 STATS_SECONDS = 6  # 管理サイトの数字を取り直す間隔(秒)。リアルタイム画面は3秒ごと
+STATS_GIVE_UP = 30  # 取得の失敗がこの秒数続いたら、古い数字を出すのをやめてエラーを出す
+ACCESS_STALE = 3 * 3600  # アクセス集計がこれより古ければ注意の色にする (管理サイトのホームと同じ)
 
 FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 FONT_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
@@ -41,8 +43,22 @@ _fonts = {}
 def font(size, bold=False, ja=False):
     key = (size, bold, ja)
     if key not in _fonts:
-        _fonts[key] = ImageFont.truetype(FONT_JA if ja else FONT_BOLD if bold else FONT, size)
+        try:
+            _fonts[key] = ImageFont.truetype(FONT_JA if ja else FONT_BOLD if bold else FONT, size)
+        except OSError:  # フォントが入っていない環境でも落ちないようにする (文字化けはする)
+            _fonts[key] = ImageFont.load_default(size)
     return _fonts[key]
+
+
+def fit_font(text, max_width, size, bold=True, min_size=8):
+    """max_width に収まるまで文字を小さくした DejaVu のフォント"""
+    while size > min_size and font(size, bold).getlength(text) > max_width:
+        size -= 1
+    return font(size, bold)
+
+
+def jwidth(text, size):
+    return sum(font(size, ja=_is_ja(ch)).getlength(ch) for ch in text)
 
 
 def _is_ja(ch):
@@ -102,7 +118,7 @@ def uptime():
     return f"{d}日 {h}時間 {sec // 60}分"
 
 
-_stats = {"t": 0.0, "data": None, "error": None}
+_stats = {"t": 0.0, "data": None, "error": None, "fail_since": None}
 
 
 def admin_stats():
@@ -114,8 +130,14 @@ def admin_stats():
             )
             _stats["data"] = json.loads(out.stdout)
             _stats["error"] = None
+            _stats["fail_since"] = None
         except (subprocess.SubprocessError, OSError, ValueError) as e:
-            _stats["error"] = str(e)[:60]
+            err = getattr(e, "stderr", None) or str(e)
+            lines = [ln.strip() for ln in err.strip().splitlines() if ln.strip()]
+            _stats["error"] = (next((ln for ln in lines if "rror" in ln), None) or (lines or [type(e).__name__])[-1])[:120]
+            _stats["fail_since"] = _stats["fail_since"] or time.monotonic()
+            if time.monotonic() - _stats["fail_since"] >= STATS_GIVE_UP:
+                _stats["data"] = None
     return _stats["data"]
 
 
@@ -138,20 +160,22 @@ def page_dots(d, w, h, index, count):
 
 def big_number(d, x, y, label, value, color, size=44):
     jtext(d, (x, y), label, 12, DIM, "ma")
-    d.text((x, y + 16), f"{value:,}", font=font(size, True), fill=color, anchor="ma")
+    text = f"{value:,}"
+    d.text((x, y + 16), text, font=fit_font(text, 150, size), fill=color, anchor="ma")
 
 
 def stat_row(d, w, y, label, value, sub=None):
     jtext(d, (10, y), label, 12, DIM)
-    d.text((w - 10, y - 2), value, font=font(15, True), fill=FG, anchor="ra")
+    room = (w - 10) - (10 + jwidth(label, 12) + 6)
+    d.text((w - 10, y - 2), value, font=fit_font(value, room, 15), fill=FG, anchor="ra")
     if sub:
         jtext(d, (w - 10, y + 16), sub, 10, DIM, "ra")
 
 
 def no_data(d, w, h):
     msg = _stats["error"] or "読み込み中…"
-    jtext(d, (w // 2, h // 2), "数字を取得できません", 13, WARN, "mm")
-    d.text((w // 2, h // 2 + 20), msg, font=font(9), fill=DIM, anchor="mm")
+    jtext(d, (w // 2, h // 2 - 20), "数字を取得できません", 13, WARN, "ma")
+    d.multiline_text((10, h // 2 + 4), "\n".join(_wrap(msg, 28)[:8]), font=font(9), fill=DIM)
 
 
 # ---- 各ページ ----
@@ -173,7 +197,7 @@ def page_live(d, w, h, s):
     # 1分あたりのユーザー (30本。濃い色が人、薄い色がボットなど)
     jtext(d, (10, 186), "1分あたりのユーザー", 11, DIM)
     top, bottom = 204, 270
-    mins = live["minutes"]
+    mins = live["minutes"] or [[0, 0]]
     peak = max(max((a + b for a, b in mins), default=0), 1)
     bw = (w - 20) / len(mins)
     for i, (human, other) in enumerate(mins):
@@ -200,7 +224,12 @@ def page_today(d, w, h, s):
         return no_data(d, w, h)
     big_number(d, w // 2, 36, "ページビュー", s["pvToday"], FG, 44)
     updated = s.get("accessUpdatedAt") or ""
-    jtext(d, (w // 2, 100), f"毎時5分に更新 ({updated[11:16] or '-'})", 9, DIM, "ma")
+    try:
+        stale = time.time() - datetime.fromisoformat(updated).timestamp() > ACCESS_STALE
+    except ValueError:
+        stale = True
+    jtext(d, (w // 2, 100), f"毎時5分に更新 ({updated[11:16] or '-'})" + (" 止まっています" if stale else ""),
+          9, WARN if stale else DIM, "ma")
 
     # セクション別 PV (多い順に4つ)
     # 日付が変わった直後は集計がまだ無い (古い admin_stats.php だと [] で届く)
@@ -262,8 +291,7 @@ def render(size):
         PAGES[index](d, w, h, stats)
     except Exception as e:  # 1 ページの不具合でサービスごと落ちないよう、画面にエラーを出して続ける
         d.rectangle((0, 0, w, h), fill=BG)
-        header(d, w, "表示エラー")
-        jtext(d, (w // 2, h // 2 - 10), "このページを描けません", 12, WARN, "ma")
+        d.text((8, 8), "ERROR", font=font(15, True), fill=WARN)
         d.multiline_text((10, h // 2 + 14), "\n".join(_wrap(f"{type(e).__name__}: {e}", 26)[:6]), font=font(9), fill=DIM)
     page_dots(d, w, h, index, len(PAGES))
     return img
