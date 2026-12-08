@@ -125,10 +125,16 @@ sudo systemctl enable --now s1lcd
 
 ```json
 {
-  "pvToday": 152,
-  "pvBySection": {"top": 17, "blog": 24},
+  "humanToday": 791,
+  "humanYesterday": 1944,
+  "humanBySection": {"top": 196, "blog": 25},
+  "visitorsToday": 426,
+  "visitorsYesterday": 586,
+  "pvToday": 787,
+  "pvBySection": {"top": 200, "blog": 31},
   "sectionLabels": {"top": "トップ", "blog": "ブログ"},
-  "searchEngineToday": 14,
+  "searchEngineToday": 64,
+  "searchEngineYesterday": 229,
   "searches": 87,
   "searchUsers": 26,
   "accessUpdatedAt": "2026-10-20T10:05:02+09:00",
@@ -143,7 +149,7 @@ sudo systemctl enable --now s1lcd
 }
 ```
 
-`live.minutes` は過去 30 分の 1 分ごとの `[人, ボットなど]` です。「今日の数字」のページの項目名（価格コンペアの検索など）は作者のサイトに合わせたものなので、`page_today()` を書き換えて使ってください。
+`human*` はページの中のスクリプトが知らせた「人の閲覧」、`pv*` はアクセスログ上のページビューです。`human*`・`visitors*`・`*Yesterday` は無くてもかまいません（無ければ `pvToday` を大きく出します）。`live.minutes` は過去 30 分の 1 分ごとの `[人, ボットなど]` です。「今日の数字」のページの項目名（価格コンペアの検索など）は作者のサイトに合わせたものなので、`page_today()` を書き換えて使ってください。
 
 ## ライセンス
 

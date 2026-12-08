@@ -218,37 +218,54 @@ def page_live(d, w, h, s):
 
 
 def page_today(d, w, h, s):
-    """管理サイト ホーム「今日の数字」と同じ数字"""
+    """管理サイト ホームの数字（人の閲覧・訪問者・検索エンジンから・価格コンペアの検索）と同じ"""
     header(d, w, "今日の数字")
     if not s:
         return no_data(d, w, h)
-    big_number(d, w // 2, 36, "ページビュー", s["pvToday"], FG, 44)
+    # 人の閲覧 (ページの中のスクリプトが知らせたもの)。無ければログ上のページビュー
+    has_human = "humanToday" in s
+    big_number(d, w // 2, 34, "人の閲覧" if has_human else "ページビュー", s.get("humanToday", s.get("pvToday", 0)), FG, 44)
+    note = []
+    if "humanYesterday" in s:
+        note.append(f"昨日 {s['humanYesterday']:,}")
+    if has_human and "pvToday" in s:
+        note.append(f"ログ上 {s['pvToday']:,}")
+    if note:
+        jtext(d, (w // 2, 96), " ・ ".join(note), 9, DIM, "ma")
     updated = s.get("accessUpdatedAt") or ""
     try:
         stale = time.time() - datetime.fromisoformat(updated).timestamp() > ACCESS_STALE
     except ValueError:
         stale = True
-    jtext(d, (w // 2, 100), f"毎時5分に更新 ({updated[11:16] or '-'})" + (" 止まっています" if stale else ""),
+    jtext(d, (w // 2, 108), f"毎時5分に更新 ({updated[11:16] or '-'})" + (" 止まっています" if stale else ""),
           9, WARN if stale else DIM, "ma")
 
-    # セクション別 PV (多い順に4つ)
-    # 日付が変わった直後は集計がまだ無い (古い admin_stats.php だと [] で届く)
-    by_section = s.get("pvBySection") if isinstance(s.get("pvBySection"), dict) else {}
-    secs = sorted(by_section.items(), key=lambda kv: -kv[1])[:4]
+    # セクション別 (多い順に3つ)。日付が変わった直後は集計がまだ無い
+    by_section = s.get("humanBySection" if has_human else "pvBySection")
+    by_section = by_section if isinstance(by_section, dict) else {}
+    secs = sorted(by_section.items(), key=lambda kv: -kv[1])[:3]
     if not secs:
-        jtext(d, (w // 2, 160), "まだ集計がありません", 10, DIM, "ma")
+        jtext(d, (w // 2, 150), "まだ集計がありません", 10, DIM, "ma")
     peak = max((n for _, n in secs), default=1) or 1
-    y = 118
+    y = 124
     for key, n in secs:
         label = (s.get("sectionLabels") or {}).get(key, key)
         jtext(d, (10, y), label, 10, DIM)
-        d.text((w - 10, y - 1), str(n), font=font(11, True), fill=FG, anchor="ra")
+        d.text((w - 10, y - 1), f"{n:,}", font=font(11, True), fill=FG, anchor="ra")
         bar(d, 10, y + 15, w - 20, 4, 100 * n / peak, ACCENT)
-        y += 25
-    d.line((8, 222, w - 8, 222), fill=LINE)
+        y += 24
+    d.line((8, 198, w - 8, 198), fill=LINE)
 
-    stat_row(d, w, 234, "価格コンペアの検索", f"{s['searches']:,}", f"利用者 {s['searchUsers']} 人")
-    stat_row(d, w, 274, "検索エンジンから", f"{s['searchEngineToday']:,}")
+    def yesterday(key):
+        return f"昨日 {s[key]:,}" if key in s else None
+
+    y = 206
+    if "visitorsToday" in s:
+        stat_row(d, w, y, "訪問者", f"{s['visitorsToday']:,}", yesterday("visitorsYesterday"))
+        y += 36
+    stat_row(d, w, y, "検索エンジンから", f"{s['searchEngineToday']:,}", yesterday("searchEngineYesterday"))
+    y += 36
+    stat_row(d, w, y, "価格コンペアの検索", f"{s['searches']:,}", f"利用者 {s['searchUsers']:,} 人")
 
 
 def page_server(d, w, h, _s):
